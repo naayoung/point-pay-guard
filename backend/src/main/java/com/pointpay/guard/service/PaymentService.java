@@ -35,7 +35,7 @@ public class PaymentService {
         // Redis 멱등성 키를 먼저 선점해서 같은 결제 요청이 동시에 들어오는 것을 입구에서 막는다.
         boolean claimed = idempotencyGuard.claim(request.idempotencyKey());
         if (!claimed) {
-            return existingResultOrInProgress(request.idempotencyKey());
+            return existingResultOrInProgress(request);
         }
 
         try {
@@ -67,14 +67,15 @@ public class PaymentService {
         );
     }
 
-    private PaymentResponse existingResultOrInProgress(String idempotencyKey) {
+    private PaymentResponse existingResultOrInProgress(ApprovePaymentRequest request) {
         try {
-            // 이미 완료된 동일 요청이면 새로 결제하지 않고 기존 결제 결과를 돌려준다.
-            return paymentQueryService.getPaymentByIdempotencyKey(idempotencyKey);
+            // 같은 주문의 재요청이면 새로 결제하지 않고 기존 결제 결과를 돌려준다.
+            return paymentQueryService.getPaymentByIdempotencyKey(request.idempotencyKey())
+                    .requireSameOrder(request.orderId());
         } catch (ResourceNotFoundException e) {
             throw new DuplicatePaymentRequestException(
                     ErrorCode.DUPLICATE_PAYMENT_REQUEST,
-                    "동일한 멱등성 키의 결제 요청이 처리 중입니다. idempotencyKey=" + idempotencyKey
+                    "동일한 멱등성 키의 결제 요청이 처리 중입니다. idempotencyKey=" + request.idempotencyKey()
             );
         }
     }

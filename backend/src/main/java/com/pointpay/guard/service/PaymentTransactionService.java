@@ -54,6 +54,7 @@ public class PaymentTransactionService {
         // Redis TTL 만료나 DB 재조회 상황에서도 unique key 기준으로 한 번 더 멱등성을 보장한다.
         return paymentRepository.findDetailByIdempotencyKey(request.idempotencyKey())
                 .map(PaymentResponse::from)
+                .map(existing -> existing.requireSameOrder(request.orderId()))
                 .orElseGet(() -> approveNewPayment(request));
     }
 
