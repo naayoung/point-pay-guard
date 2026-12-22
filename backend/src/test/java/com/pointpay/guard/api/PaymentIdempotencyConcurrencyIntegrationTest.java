@@ -51,6 +51,10 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
     private static final int CONCURRENT_WORKER_COUNT = 200;
     private static final String IDEMPOTENCY_KEY = "concurrent-approve-key";
 
+    // 테스트가 영원히 멈추지 않게 하는 상한이며 성능 기준이 아니다. 정상 실행은 이 시간을 기다리지 않는다.
+    // 선점 요청은 나머지 4,999건이 모두 끝날 때까지 대기하므로, 느린 CI 환경에서도 넉넉해야 한다.
+    private static final long WAIT_TIMEOUT_SECONDS = 60;
+
     // 실제 HTTP 요청과 동일하게 Controller 진입부터 응답 직렬화까지 검증한다.
     @Autowired
     private MockMvc mockMvc;
@@ -99,7 +103,7 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
             }
 
             // 실제 동시 실행 가능한 첫 200개 작업이 대기 상태에 도달한 뒤 요청을 시작한다.
-            assertThat(initialWorkersReady.await(5, SECONDS)).isTrue();
+            assertThat(initialWorkersReady.await(WAIT_TIMEOUT_SECONDS, SECONDS)).isTrue();
             startRequests.countDown();
 
             // 한 요청이 키를 선점해 PROCESSING 상태가 될 때까지 기다린다.
@@ -149,7 +153,7 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
     ) throws Exception {
         // 현재 작업이 요청을 보낼 준비가 되었음을 메인 테스트 스레드에 알린다.
         initialWorkersReady.countDown();
-        if (!startRequests.await(5, SECONDS)) {
+        if (!startRequests.await(WAIT_TIMEOUT_SECONDS, SECONDS)) {
             throw new IllegalStateException("동시 요청 시작 신호를 기다리는 중 시간 초과가 발생했습니다.");
         }
 
@@ -208,8 +212,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
      * 무한 대기를 피하기 위해 제한 시간 안에 먼저 완료된 HTTP 응답을 반환한다.
      */
     private MvcResult completedResponse(ExecutorCompletionService<MvcResult> responses) throws Exception {
-        Future<MvcResult> response = responses.poll(5, SECONDS);
-        assertThat(response).as("5초 안에 완료된 HTTP 응답").isNotNull();
+        Future<MvcResult> response = responses.poll(WAIT_TIMEOUT_SECONDS, SECONDS);
+        assertThat(response).as("제한 시간 안에 완료된 HTTP 응답").isNotNull();
         return response.get();
     }
 
@@ -270,7 +274,7 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
 
         // 메인 테스트 스레드가 최초 키 선점 완료를 제한 시간 동안 기다린다.
         boolean awaitKeyClaimed() throws InterruptedException {
-            return keyClaimed.await(5, SECONDS);
+            return keyClaimed.await(WAIT_TIMEOUT_SECONDS, SECONDS);
         }
 
         // 중복 요청 검증이 끝나면 최초 요청이 결제 처리를 계속하도록 신호를 보낸다.
@@ -281,7 +285,7 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
         // 최초 요청 스레드는 테스트가 재개 신호를 보내거나 제한 시간이 끝날 때까지 대기한다.
         private void awaitContinueSignal() {
             try {
-                if (!continueClaimedRequest.await(5, SECONDS)) {
+                if (!continueClaimedRequest.await(WAIT_TIMEOUT_SECONDS, SECONDS)) {
                     throw new IllegalStateException("선점 요청의 재개 신호를 기다리는 중 시간 초과가 발생했습니다.");
                 }
             } catch (InterruptedException e) {
