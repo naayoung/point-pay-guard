@@ -1,6 +1,7 @@
 spring:
   datasource:
     url: ${POINTPAY_DB_URL:jdbc:postgresql://localhost:5432/pointpay}
+    driver-class-name: org.postgresql.Driver
     username: ${POINTPAY_DB_USERNAME:pointpay}
     password: ${POINTPAY_DB_PASSWORD:pointpay}
   jpa:
