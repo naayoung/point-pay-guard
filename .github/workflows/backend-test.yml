@@ -1,0 +1,61 @@
+name: 백엔드 테스트
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+
+    # 지갑 락은 H2가 아니라 PostgreSQL 테스트에서만 검증되므로 실제 DB와 Redis를 함께 띄운다.
+    # 이미지와 접속 정보는 backend/docker-compose.yml의 기본값과 같다.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pointpay
+          POSTGRES_USER: pointpay
+          POSTGRES_PASSWORD: pointpay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pointpay"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: ./gradlew test
+        env:
+          # PostgreSQL과 Redis가 필요한 테스트를 켠다.
+          POINTPAY_POSTGRES_TEST: "true"
+      - name: 실패한 테스트 보고서 저장
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-report
+          path: backend/build/reports/tests/test
