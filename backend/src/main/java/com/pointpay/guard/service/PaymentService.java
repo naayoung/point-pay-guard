@@ -51,7 +51,7 @@ public class PaymentService {
             );
         } catch (RuntimeException e) {
             // 처리 실패 시 같은 멱등성 키로 재시도할 수 있도록 Redis 선점 키를 해제한다.
-            idempotencyGuard.release(request.idempotencyKey());
+            releaseKey(request);
             throw e;
         }
 
@@ -73,12 +73,21 @@ public class PaymentService {
         );
     }
 
+    private void releaseKey(ApprovePaymentRequest request) {
+        try {
+            idempotencyGuard.release(request.idempotencyKey());
+        } catch (RuntimeException e) {
+            // 해제 실패가 원래 예외를 덮지 않게 한다. 키가 남으면 만료될 때까지 같은 키의 재요청은 409로 거절된다.
+            log.error("결제 처리 실패 후 멱등성 키 해제에 실패했습니다. orderId={}", request.orderId(), e);
+        }
+    }
+
     private void completeKey(String idempotencyKey, Long paymentId) {
         try {
             idempotencyGuard.complete(idempotencyKey, paymentId);
         } catch (RuntimeException e) {
             // 결제는 이미 커밋됐으므로 기록 실패를 고객에게 오류로 돌려주지 않는다.
-            // 키는 만료될 때까지 처리 중으로 남지만, 같은 키의 재요청은 DB에서 기존 결제를 찾아 돌려준다.
+            // 키는 만료될 때까지 처리 중으로 남을 수 있지만, 같은 키의 재요청은 DB에서 기존 결제를 찾아 돌려준다.
             log.error("결제 커밋 후 멱등성 키 완료 기록에 실패했습니다. paymentId={}", paymentId, e);
         }
     }
