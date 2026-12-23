@@ -9,10 +9,14 @@ import com.pointpay.guard.global.exception.ErrorCode;
 import com.pointpay.guard.global.exception.ResourceNotFoundException;
 import com.pointpay.guard.service.redis.IdempotencyGuard;
 import com.pointpay.guard.service.redis.PaymentLockManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class PaymentService {
+
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     private final PaymentTransactionService paymentTransactionService;
     private final PaymentQueryService paymentQueryService;
@@ -38,19 +42,21 @@ public class PaymentService {
             return existingResultOrInProgress(request);
         }
 
+        PaymentResponse response;
         try {
             // 같은 주문에 대한 승인 처리는 하나만 통과시키고, 실제 정합성은 DB 트랜잭션에서 보장한다.
-            PaymentResponse response = paymentLockManager.execute(
+            response = paymentLockManager.execute(
                     "order:" + request.orderId(),
                     () -> paymentTransactionService.approve(request)
             );
-            idempotencyGuard.complete(request.idempotencyKey(), response.paymentId());
-            return response;
         } catch (RuntimeException e) {
             // 처리 실패 시 같은 멱등성 키로 재시도할 수 있도록 Redis 선점 키를 해제한다.
             idempotencyGuard.release(request.idempotencyKey());
             throw e;
         }
+
+        completeKey(request.idempotencyKey(), response.paymentId());
+        return response;
     }
 
     public PaymentResponse cancel(Long paymentId, CancelPaymentRequest request) {
@@ -65,6 +71,16 @@ public class PaymentService {
                 "settlement:run",
                 paymentTransactionService::settleApprovedPayments
         );
+    }
+
+    private void completeKey(String idempotencyKey, Long paymentId) {
+        try {
+            idempotencyGuard.complete(idempotencyKey, paymentId);
+        } catch (RuntimeException e) {
+            // 결제는 이미 커밋됐으므로 기록 실패를 고객에게 오류로 돌려주지 않는다.
+            // 키는 만료될 때까지 처리 중으로 남지만, 같은 키의 재요청은 DB에서 기존 결제를 찾아 돌려준다.
+            log.error("결제 커밋 후 멱등성 키 완료 기록에 실패했습니다. paymentId={}", paymentId, e);
+        }
     }
 
     private PaymentResponse existingResultOrInProgress(ApprovePaymentRequest request) {

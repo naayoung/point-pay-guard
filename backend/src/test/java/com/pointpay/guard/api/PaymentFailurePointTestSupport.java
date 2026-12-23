@@ -15,6 +15,7 @@ import com.pointpay.guard.repository.PaymentRepository;
 import com.pointpay.guard.repository.UserRepository;
 import com.pointpay.guard.repository.WalletRepository;
 import com.pointpay.guard.service.OrderService;
+import com.pointpay.guard.service.PaymentTransactionService;
 import com.pointpay.guard.service.redis.IdempotencyGuard;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -44,6 +45,9 @@ abstract class PaymentFailurePointTestSupport {
     // 평소에는 실제 구현이 동작하고, 장애를 재현하는 테스트에서만 지정한 호출이 실패한다.
     @MockitoSpyBean
     protected IdempotencyGuard idempotencyGuard;
+
+    @MockitoSpyBean
+    private PaymentTransactionService paymentTransactionService;
 
     @Autowired
     private OrderService orderService;
@@ -93,20 +97,39 @@ abstract class PaymentFailurePointTestSupport {
     }
 
     @Test
-    void retryReturnsCommittedPaymentWhenCompleteAndReleaseFailed() throws Exception {
-        // DB 커밋 뒤 키 저장소가 끊기면 완료 기록과 선점 해제가 모두 실패하고 키는 PROCESSING으로 남는다.
+    void committedPaymentIsReturnedWhenCompleteFailed() throws Exception {
         doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).complete(anyString(), any());
-        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).release(anyString());
 
-        assertErrorThenExistingPaymentOnRetry(false);
+        HttpResponse<String> response = approve(key);
+
+        // 완료 기록에 실패해도 이미 커밋된 결제 결과를 그대로 받는다.
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"status\":\"APPROVED\"");
+        Payment committed = assertPaidOnce();
+        assertThat(response.body()).contains("\"paymentId\":" + committed.getId() + ",");
+
+        // 키는 해제하지 않으므로 만료될 때까지 처리 중으로 남고, 재요청은 DB의 기존 결제를 받는다.
+        reset(idempotencyGuard);
+        assertThat(idempotencyGuard.claim(key)).isFalse();
+        assertRetryReturns(committed);
+
+        // 키가 만료된 뒤에도 새로 결제하지 않는다.
+        expireKey(key);
+        assertRetryReturns(committed);
     }
 
     @Test
-    void retryReturnsCommittedPaymentWhenOnlyCompleteFailed() throws Exception {
-        // 완료 기록만 실패하면 키가 해제되므로, 재요청은 다시 선점한 뒤 DB에서 기존 결제를 찾는다.
-        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).complete(anyString(), any());
+    void failureBeforeCommitReturnsErrorAndReleasesKey() throws Exception {
+        doThrow(new QueryTimeoutException("DB 응답 없음")).when(paymentTransactionService).approve(any());
 
-        assertErrorThenExistingPaymentOnRetry(true);
+        assertThat(approve(key).statusCode()).isEqualTo(500);
+        assertThat(paymentsOfOrder()).isEmpty();
+        assertThat(balance()).isEqualTo(INITIAL_BALANCE);
+
+        // 키가 해제되어 같은 키로 바로 다시 결제할 수 있다.
+        reset(paymentTransactionService);
+        assertThat(approve(key).statusCode()).isEqualTo(200);
+        assertPaidOnce();
     }
 
     @Test
@@ -120,18 +143,7 @@ abstract class PaymentFailurePointTestSupport {
         assertPaidOnce();
     }
 
-    private void assertErrorThenExistingPaymentOnRetry(boolean keyReleased) throws Exception {
-        assertThat(approve(key).statusCode()).isEqualTo(500);
-        // 고객은 오류를 받았지만 결제는 이미 커밋되어 있다.
-        Payment committed = assertPaidOnce();
-
-        reset(idempotencyGuard);
-        boolean claimedAgain = idempotencyGuard.claim(key);
-        assertThat(claimedAgain).isEqualTo(keyReleased);
-        if (claimedAgain) {
-            idempotencyGuard.release(key);
-        }
-
+    private void assertRetryReturns(Payment committed) throws Exception {
         HttpResponse<String> retry = approve(key);
         assertThat(retry.statusCode()).isEqualTo(200);
         assertThat(retry.body()).contains("\"paymentId\":" + committed.getId() + ",");
