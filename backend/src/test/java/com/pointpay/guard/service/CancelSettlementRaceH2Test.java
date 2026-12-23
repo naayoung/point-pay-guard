@@ -8,4 +8,14 @@ import org.springframework.test.context.ActiveProfiles;
         "spring.datasource.url=jdbc:h2:mem:cancel-settlement-race;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE")
 @ActiveProfiles("demo")
 class CancelSettlementRaceH2Test extends CancelSettlementRaceTestSupport {
+
+    @Override
+    protected String currentSessionSql() {
+        return "select session_id()";
+    }
+
+    @Override
+    protected String blockedStatementsSql() {
+        return "select executing_statement from information_schema.sessions where blocker_id = ?";
+    }
 }

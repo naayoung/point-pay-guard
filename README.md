@@ -193,7 +193,9 @@ POINTPAY_POSTGRES_TEST=true ./gradlew test --rerun --tests '*ConcurrentOrderAppr
 | 정산 중 취소 요청 | 정산 트랜잭션을 연 채 취소 시작 | 취소는 기다렸다가 거절되고 `SETTLED` 유지 |
 | 취소 중 정산 실행 | 취소 트랜잭션을 연 채 정산 시작 | 정산은 기다렸다가 해당 결제를 건너뛰고 `CANCELED` 유지 |
 
-각 테스트는 H2와 메모리 구현, PostgreSQL과 Redis에서 실행합니다. 키 만료는 Redis에서만 실제 TTL(테스트에서는 3초로 단축)로 확인하고, 메모리 구현에서는 키를 직접 지웁니다. 프로세스를 실제로 강제 종료하거나 Redis 서버를 끊지는 않았습니다.
+각 테스트는 H2와 메모리 구현, PostgreSQL과 Redis에서 실행합니다. 키 만료는 Redis에서만 실제 TTL로 확인하고(만료 전 응답을 확인한 뒤 남은 시간을 단축), 메모리 구현에서는 키를 직접 지웁니다. 프로세스를 실제로 강제 종료하거나 Redis 서버를 끊지는 않았습니다.
+
+취소·정산 경합은 뒤 작업이 결제 행의 잠금을 기다리는 것을 DB에서 확인한 뒤 앞선 트랜잭션을 끝냅니다. PostgreSQL은 `pg_blocking_pids`, H2는 `INFORMATION_SCHEMA.SESSIONS`를 봅니다.
 
 ```bash
 POINTPAY_POSTGRES_TEST=true ./gradlew test --rerun --tests '*PaymentFailurePoint*' --tests '*CancelSettlementRace*'

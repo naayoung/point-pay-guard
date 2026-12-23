@@ -17,4 +17,14 @@ import org.springframework.test.context.ActiveProfiles;
 })
 @ActiveProfiles("local")
 class CancelSettlementRacePostgresRedisTest extends CancelSettlementRaceTestSupport {
+
+    @Override
+    protected String currentSessionSql() {
+        return "select pg_backend_pid()";
+    }
+
+    @Override
+    protected String blockedStatementsSql() {
+        return "select query from pg_stat_activity where ? = any(pg_blocking_pids(pid))";
+    }
 }
