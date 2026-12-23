@@ -133,6 +133,27 @@ abstract class PaymentFailurePointTestSupport {
     }
 
     @Test
+    void failureBeforeCommitKeepsOriginalErrorWhenReleaseFailed() throws Exception {
+        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).release(anyString());
+        Long existingOrderId = orderId;
+        orderId = Long.MAX_VALUE;
+
+        HttpResponse<String> response = approve(key);
+
+        // 키 해제 실패가 원래의 404를 500으로 덮지 않는다.
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.body()).contains("ORDER_NOT_FOUND");
+
+        // 해제하지 못한 키는 만료될 때까지 409로 막히고, 만료되면 결제할 수 있다.
+        reset(idempotencyGuard);
+        orderId = existingOrderId;
+        assertThat(approve(key).statusCode()).isEqualTo(409);
+        expireKey(key);
+        assertThat(approve(key).statusCode()).isEqualTo(200);
+        assertPaidOnce();
+    }
+
+    @Test
     void approvedOrderRejectsNewKey() throws Exception {
         assertThat(approve(key).statusCode()).isEqualTo(200);
 
