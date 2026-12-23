@@ -7,6 +7,8 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -15,6 +17,8 @@ import org.springframework.stereotype.Component;
 @Component
 @Profile("!demo")
 public class RedisPaymentLockManager implements PaymentLockManager {
+
+    private static final Logger log = LoggerFactory.getLogger(RedisPaymentLockManager.class);
 
     private static final String LOCK_PREFIX = "lock:";
     private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
@@ -64,7 +68,12 @@ public class RedisPaymentLockManager implements PaymentLockManager {
     }
 
     private void release(String key, String token) {
-        redisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), token);
+        try {
+            redisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key), token);
+        } catch (RuntimeException e) {
+            // 처리는 이미 끝났으므로 해제 실패가 그 결과나 원래 예외를 덮지 않게 한다. 락은 lease time이 지나면 풀린다.
+            log.warn("Redis 락 해제에 실패했습니다. lease time 이후 만료됩니다. key={}", key, e);
+        }
     }
 
     private void sleepBriefly() {

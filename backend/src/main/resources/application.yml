@@ -20,6 +20,8 @@ spring:
     redis:
       host: ${POINTPAY_REDIS_HOST:localhost}
       port: ${POINTPAY_REDIS_PORT:6379}
+      # 기본값 60초를 그대로 쓰면 Redis가 끊겼을 때 명령마다 60초씩 기다린 뒤에야 응답한다.
+      timeout: 2s
 
 pointpay:
   redis:
