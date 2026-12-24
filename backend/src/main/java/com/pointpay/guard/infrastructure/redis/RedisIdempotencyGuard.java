@@ -23,8 +23,10 @@ public class RedisIdempotencyGuard implements IdempotencyGuard {
     @Override
     public boolean claim(String idempotencyKey) {
         // SETNX 성격의 setIfAbsent로 최초 요청만 PROCESSING 상태를 선점한다.
+        // 시간 초과로 실패한 선점도 Redis에서는 나중에 실행될 수 있고, 그 키는 아무도 해제하지 않는다.
+        // 그래서 처리 중인 키는 완료된 키보다 훨씬 짧게 둔다. 처리보다 먼저 만료되어도 DB가 중복 결제를 막는다.
         return Boolean.TRUE.equals(redisTemplate.opsForValue()
-                .setIfAbsent(key(idempotencyKey), PROCESSING, properties.getIdempotencyTtl()));
+                .setIfAbsent(key(idempotencyKey), PROCESSING, properties.getIdempotencyProcessingTtl()));
     }
 
     @Override

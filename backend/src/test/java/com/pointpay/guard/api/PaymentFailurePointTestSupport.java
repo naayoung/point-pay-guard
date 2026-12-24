@@ -47,7 +47,7 @@ abstract class PaymentFailurePointTestSupport {
     protected IdempotencyGuard idempotencyGuard;
 
     @MockitoSpyBean
-    private PaymentTransactionService paymentTransactionService;
+    protected PaymentTransactionService paymentTransactionService;
 
     @Autowired
     private OrderService orderService;
@@ -64,8 +64,8 @@ abstract class PaymentFailurePointTestSupport {
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
     private Long userId;
-    private Long orderId;
-    private String key;
+    protected Long orderId;
+    protected String key;
 
     /** 선점한 키가 TTL로 사라진 상태를 만든다. */
     protected abstract void expireKey(String idempotencyKey) throws Exception;
@@ -171,7 +171,7 @@ abstract class PaymentFailurePointTestSupport {
         assertPaidOnce();
     }
 
-    private Payment assertPaidOnce() {
+    protected Payment assertPaidOnce() {
         assertThat(balance()).isEqualTo(INITIAL_BALANCE - ORDER_AMOUNT);
         List<Payment> payments = paymentsOfOrder();
         assertThat(payments).singleElement()
@@ -189,7 +189,7 @@ abstract class PaymentFailurePointTestSupport {
         return walletRepository.findByUserId(userId).orElseThrow().getBalance();
     }
 
-    private HttpResponse<String> approve(String idempotencyKey) throws Exception {
+    protected HttpResponse<String> approve(String idempotencyKey) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/payments/approve"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("""

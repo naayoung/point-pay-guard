@@ -77,7 +77,7 @@ public class PaymentService {
         try {
             idempotencyGuard.release(request.idempotencyKey());
         } catch (RuntimeException e) {
-            // 해제 실패가 원래 예외를 덮지 않게 한다. 키가 남으면 만료될 때까지 같은 키의 재요청은 409로 거절된다.
+            // 해제 실패가 원래 예외를 덮지 않게 한다. 키가 남으면 처리 중 키가 만료될 때까지(기본 30초) 같은 키의 재요청은 409로 거절된다.
             log.error("결제 처리 실패 후 멱등성 키 해제에 실패했습니다. orderId={}", request.orderId(), e);
         }
     }
