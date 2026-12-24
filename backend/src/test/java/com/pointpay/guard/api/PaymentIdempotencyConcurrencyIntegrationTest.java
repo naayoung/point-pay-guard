@@ -15,6 +15,7 @@ import com.pointpay.guard.repository.PaymentRepository;
 import com.pointpay.guard.repository.WalletRepository;
 import com.pointpay.guard.service.OrderService;
 import com.pointpay.guard.service.redis.IdempotencyGuard;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
@@ -248,12 +249,12 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
         }
 
         @Override
-        public boolean claim(String idempotencyKey) {
-            // 실제 가드에서 원자적으로 키를 선점하므로 두 요청 중 하나만 true를 받는다.
-            boolean claimed = delegate.claim(idempotencyKey);
+        public Optional<String> claim(String idempotencyKey) {
+            // 실제 가드에서 원자적으로 키를 선점하므로 두 요청 중 하나만 토큰을 받는다.
+            Optional<String> claimed = delegate.claim(idempotencyKey);
 
             // 최초 요청을 결제 처리 전에 멈춰 두 번째 요청이 반드시 PROCESSING 키를 만나게 한다.
-            if (claimed && IDEMPOTENCY_KEY.equals(idempotencyKey)) {
+            if (claimed.isPresent() && IDEMPOTENCY_KEY.equals(idempotencyKey)) {
                 keyClaimed.countDown();
                 awaitContinueSignal();
             }
@@ -261,15 +262,15 @@ class PaymentIdempotencyConcurrencyIntegrationTest {
         }
 
         @Override
-        public void complete(String idempotencyKey, Long paymentId) {
+        public void complete(String idempotencyKey, String token, Long paymentId) {
             // 결제 완료 상태 저장은 실제 가드의 구현을 그대로 사용한다.
-            delegate.complete(idempotencyKey, paymentId);
+            delegate.complete(idempotencyKey, token, paymentId);
         }
 
         @Override
-        public void release(String idempotencyKey) {
+        public void release(String idempotencyKey, String token) {
             // 승인 실패 시 재시도할 수 있도록 키를 해제하는 운영 동작을 그대로 사용한다.
-            delegate.release(idempotencyKey);
+            delegate.release(idempotencyKey, token);
         }
 
         // 메인 테스트 스레드가 최초 키 선점 완료를 제한 시간 동안 기다린다.

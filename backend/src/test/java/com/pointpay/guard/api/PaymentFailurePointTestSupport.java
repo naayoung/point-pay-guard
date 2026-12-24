@@ -47,7 +47,7 @@ abstract class PaymentFailurePointTestSupport {
     protected IdempotencyGuard idempotencyGuard;
 
     @MockitoSpyBean
-    private PaymentTransactionService paymentTransactionService;
+    protected PaymentTransactionService paymentTransactionService;
 
     @Autowired
     private OrderService orderService;
@@ -64,8 +64,8 @@ abstract class PaymentFailurePointTestSupport {
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
     private Long userId;
-    private Long orderId;
-    private String key;
+    protected Long orderId;
+    protected String key;
 
     /** 선점한 키가 TTL로 사라진 상태를 만든다. */
     protected abstract void expireKey(String idempotencyKey) throws Exception;
@@ -82,7 +82,7 @@ abstract class PaymentFailurePointTestSupport {
     @Test
     void keyLeftByCrashedRequestBlocksUntilExpiryThenApprovesOnce() throws Exception {
         // 프로세스가 선점 직후 종료되어 해제 코드가 실행되지 않은 상태와 같다.
-        assertThat(idempotencyGuard.claim(key)).isTrue();
+        assertThat(idempotencyGuard.claim(key)).isPresent();
 
         HttpResponse<String> beforeExpiry = approve(key);
         assertThat(beforeExpiry.statusCode()).isEqualTo(409);
@@ -98,7 +98,7 @@ abstract class PaymentFailurePointTestSupport {
 
     @Test
     void committedPaymentIsReturnedWhenCompleteFailed() throws Exception {
-        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).complete(anyString(), any());
+        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).complete(anyString(), anyString(), any());
 
         HttpResponse<String> response = approve(key);
 
@@ -110,7 +110,7 @@ abstract class PaymentFailurePointTestSupport {
 
         // 키는 해제하지 않으므로 만료될 때까지 처리 중으로 남고, 재요청은 DB의 기존 결제를 받는다.
         reset(idempotencyGuard);
-        assertThat(idempotencyGuard.claim(key)).isFalse();
+        assertThat(idempotencyGuard.claim(key)).isEmpty();
         assertRetryReturns(committed);
 
         // 키가 만료된 뒤에도 새로 결제하지 않는다.
@@ -134,7 +134,7 @@ abstract class PaymentFailurePointTestSupport {
 
     @Test
     void failureBeforeCommitKeepsOriginalErrorWhenReleaseFailed() throws Exception {
-        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).release(anyString());
+        doThrow(new QueryTimeoutException("키 저장소 응답 없음")).when(idempotencyGuard).release(anyString(), anyString());
         Long existingOrderId = orderId;
         orderId = Long.MAX_VALUE;
 
@@ -171,7 +171,7 @@ abstract class PaymentFailurePointTestSupport {
         assertPaidOnce();
     }
 
-    private Payment assertPaidOnce() {
+    protected Payment assertPaidOnce() {
         assertThat(balance()).isEqualTo(INITIAL_BALANCE - ORDER_AMOUNT);
         List<Payment> payments = paymentsOfOrder();
         assertThat(payments).singleElement()
@@ -179,7 +179,7 @@ abstract class PaymentFailurePointTestSupport {
         return payments.get(0);
     }
 
-    private List<Payment> paymentsOfOrder() {
+    protected List<Payment> paymentsOfOrder() {
         return paymentRepository.findAll().stream()
                 .filter(payment -> payment.getOrder().getId().equals(orderId))
                 .toList();
@@ -189,7 +189,7 @@ abstract class PaymentFailurePointTestSupport {
         return walletRepository.findByUserId(userId).orElseThrow().getBalance();
     }
 
-    private HttpResponse<String> approve(String idempotencyKey) throws Exception {
+    protected HttpResponse<String> approve(String idempotencyKey) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/payments/approve"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("""

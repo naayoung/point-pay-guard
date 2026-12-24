@@ -25,6 +25,9 @@ spring:
 
 pointpay:
   redis:
+    # 완료된 키를 유지하는 시간
     idempotency-ttl: 10m
+    # 처리 중인 키를 유지하는 시간. 해제되지 못한 키가 같은 키의 재요청을 막는 최대 시간이기도 하다.
+    idempotency-processing-ttl: 30s
     lock-wait-time: 500ms
     lock-lease-time: 5s
