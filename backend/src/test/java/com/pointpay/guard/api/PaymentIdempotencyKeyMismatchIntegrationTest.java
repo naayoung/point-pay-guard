@@ -10,6 +10,7 @@ import com.pointpay.guard.api.dto.CreateOrderRequest;
 import com.pointpay.guard.api.dto.PaymentResponse;
 import com.pointpay.guard.domain.order.OrderStatus;
 import com.pointpay.guard.domain.payment.PaymentStatus;
+import com.pointpay.guard.infrastructure.memory.InMemoryIdempotencyKeys;
 import com.pointpay.guard.repository.OrderRepository;
 import com.pointpay.guard.repository.PaymentEventRepository;
 import com.pointpay.guard.repository.PaymentRepository;
@@ -80,7 +81,7 @@ class PaymentIdempotencyKeyMismatchIntegrationTest {
         paymentEventRepository.deleteAll();
         paymentRepository.deleteAll();
         orderRepository.deleteAll();
-        idempotencyGuard.release(KEY);
+        InMemoryIdempotencyKeys.expire(idempotencyGuard, KEY);
         jdbcTemplate.update("update wallets set balance = 100000");
         jdbcTemplate.execute("alter table orders alter column id restart with " + FIRST_ORDER_ID);
 
@@ -125,7 +126,7 @@ class PaymentIdempotencyKeyMismatchIntegrationTest {
     @Test
     void keyInProgressIsReportedAsDuplicateEvenForDifferentOrder() throws Exception {
         // 첫 요청의 결제가 저장되기 전에는 비교할 주문 ID가 없어 주문이 달라도 409를 받는다.
-        assertThat(idempotencyGuard.claim(KEY)).isTrue();
+        assertThat(idempotencyGuard.claim(KEY)).isPresent();
 
         approve(orderB)
                 .andExpect(status().isConflict())
@@ -143,7 +144,7 @@ class PaymentIdempotencyKeyMismatchIntegrationTest {
      * TTL 만료로 키가 사라진 상태를 만든다. DB의 결제 기록은 그대로 남는다.
      */
     private void expireKey() {
-        idempotencyGuard.release(KEY);
+        InMemoryIdempotencyKeys.expire(idempotencyGuard, KEY);
     }
 
     private void assertReturnsExistingPayment(PaymentResponse paymentA) throws Exception {

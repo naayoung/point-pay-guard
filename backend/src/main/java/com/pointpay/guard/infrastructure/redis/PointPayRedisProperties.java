@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class PointPayRedisProperties {
 
     private Duration idempotencyTtl = Duration.ofMinutes(10);
+    private Duration idempotencyProcessingTtl = Duration.ofSeconds(30);
     private Duration lockWaitTime = Duration.ofMillis(500);
     private Duration lockLeaseTime = Duration.ofSeconds(5);
 
@@ -16,6 +17,14 @@ public class PointPayRedisProperties {
 
     public void setIdempotencyTtl(Duration idempotencyTtl) {
         this.idempotencyTtl = idempotencyTtl;
+    }
+
+    public Duration getIdempotencyProcessingTtl() {
+        return idempotencyProcessingTtl;
+    }
+
+    public void setIdempotencyProcessingTtl(Duration idempotencyProcessingTtl) {
+        this.idempotencyProcessingTtl = idempotencyProcessingTtl;
     }
 
     public Duration getLockWaitTime() {
