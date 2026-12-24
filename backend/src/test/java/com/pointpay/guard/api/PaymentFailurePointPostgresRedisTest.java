@@ -104,6 +104,76 @@ class PaymentFailurePointPostgresRedisTest extends PaymentFailurePointTestSuppor
         }
     }
 
+    @Test
+    void lateFailureKeepsProcessingKeyOfNewerRequest() throws Exception {
+        failAfterKeyExpired(() -> {
+            // 같은 키의 새 요청이 선점하고 아직 처리 중인 상태를 만든다.
+            assertThat(idempotencyGuard.claim(key)).isPresent();
+        });
+
+        assertThat(keyExists(key)).isTrue();
+        assertThat(approve(key).statusCode()).isEqualTo(409);
+        assertThat(paymentsOfOrder()).isEmpty();
+    }
+
+    @Test
+    void lateCompleteKeepsKeyOfNewerRequest() throws Exception {
+        String oldToken = idempotencyGuard.claim(key).orElseThrow();
+        expireKey(key);
+        String newToken = idempotencyGuard.claim(key).orElseThrow();
+
+        idempotencyGuard.complete(key, oldToken, 1L);
+        assertThat(redisTemplate.opsForValue().get(redisKey(key))).isEqualTo("PROCESSING:" + newToken);
+
+        // 새 요청이 끝난 뒤에는 앞 요청의 어떤 처리도 완료 기록을 바꾸지 않는다.
+        idempotencyGuard.complete(key, newToken, 2L);
+        idempotencyGuard.complete(key, oldToken, 1L);
+        idempotencyGuard.release(key, oldToken);
+        assertThat(redisTemplate.opsForValue().get(redisKey(key))).isEqualTo("PAYMENT:2");
+    }
+
+    @Test
+    void lateFailureKeepsCompletedKeyOfNewerRequest() throws Exception {
+        failAfterKeyExpired(() -> assertThat(approve(key).statusCode()).isEqualTo(200));
+
+        String completed = "PAYMENT:" + assertPaidOnce().getId();
+        assertThat(redisTemplate.opsForValue().get(redisKey(key))).isEqualTo(completed);
+    }
+
+    /** 첫 요청이 멈춘 사이에 키와 주문 락이 만료되고 newerRequest가 실행된 다음, 첫 요청이 실패로 끝난다. */
+    private void failAfterKeyExpired(ThrowingRunnable newerRequest) throws Exception {
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch failFirst = new CountDownLatch(1);
+        AtomicBoolean first = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (first.getAndSet(false)) {
+                firstEntered.countDown();
+                assertThat(failFirst.await(20, TimeUnit.SECONDS)).isTrue();
+                throw new QueryTimeoutException("DB 응답 없음");
+            }
+            return invocation.callRealMethod();
+        }).when(paymentTransactionService).approve(any());
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<HttpResponse<String>> slow = executor.submit(() -> approve(key));
+            assertThat(firstEntered.await(10, TimeUnit.SECONDS)).isTrue();
+            expireKey(key);
+            redisTemplate.delete("lock:order:" + orderId);
+            newerRequest.run();
+
+            failFirst.countDown();
+            assertThat(slow.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(500);
+        } finally {
+            failFirst.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
     private void pauseRedis(Duration duration) {
         redisTemplate.execute((RedisCallback<Object>) connection -> connection.execute(
                 "CLIENT",

@@ -19,6 +19,7 @@ import com.pointpay.guard.repository.PaymentEventRepository;
 import com.pointpay.guard.repository.PaymentRepository;
 import com.pointpay.guard.repository.WalletRepository;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,10 +53,7 @@ public class PaymentTransactionService {
     @Transactional
     public PaymentResponse approve(ApprovePaymentRequest request) {
         // Redis TTL 만료나 DB 재조회 상황에서도 unique key 기준으로 한 번 더 멱등성을 보장한다.
-        return paymentRepository.findDetailByIdempotencyKey(request.idempotencyKey())
-                .map(PaymentResponse::from)
-                .map(existing -> existing.requireSameOrder(request.orderId()))
-                .orElseGet(() -> approveNewPayment(request));
+        return findExisting(request).orElseGet(() -> approveNewPayment(request));
     }
 
     @Transactional
@@ -96,6 +94,12 @@ public class PaymentTransactionService {
         return new SettlementResponse(settledPaymentIds.size(), totalAmount, settledPaymentIds);
     }
 
+    private Optional<PaymentResponse> findExisting(ApprovePaymentRequest request) {
+        return paymentRepository.findDetailByIdempotencyKey(request.idempotencyKey())
+                .map(PaymentResponse::from)
+                .map(existing -> existing.requireSameOrder(request.orderId()));
+    }
+
     private PaymentResponse approveNewPayment(ApprovePaymentRequest request) {
         // 주문과 지갑은 쓰기 락으로 조회해 승인/취소/정산 중 상태와 잔액이 엇갈리지 않게 한다.
         PointOrder order = orderRepository.findWithLockById(request.orderId())
@@ -103,6 +107,12 @@ public class PaymentTransactionService {
                         ErrorCode.ORDER_NOT_FOUND,
                         "주문 정보를 찾을 수 없습니다. orderId=" + request.orderId()
                 ));
+
+        // 주문 락을 기다리는 사이에 같은 키의 앞선 요청이 커밋했을 수 있으므로 락을 잡은 뒤 다시 확인한다.
+        Optional<PaymentResponse> committedWhileWaiting = findExisting(request);
+        if (committedWhileWaiting.isPresent()) {
+            return committedWhileWaiting.get();
+        }
 
         if (!order.canStartPayment()) {
             throw new BusinessException(

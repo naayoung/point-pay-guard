@@ -1,5 +1,6 @@
 package com.pointpay.guard.api;
 
+import com.pointpay.guard.infrastructure.memory.InMemoryIdempotencyKeys;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.test.context.ActiveProfiles;
@@ -13,6 +14,6 @@ class PaymentFailurePointH2Test extends PaymentFailurePointTestSupport {
     // 메모리 구현에는 TTL이 없으므로 키를 직접 지워 만료 뒤의 상태만 만든다.
     @Override
     protected void expireKey(String idempotencyKey) {
-        idempotencyGuard.release(idempotencyKey);
+        InMemoryIdempotencyKeys.expire(idempotencyGuard, idempotencyKey);
     }
 }
